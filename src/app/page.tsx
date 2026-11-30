@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 type Item = { id: number; name: string; hsn: string; qty: number; rate: number };
+type SavedDocument = { id: string; savedAt: string; doc: Doc };
 type Doc = {
   kind: "Invoice" | "Quotation"; number: string; date: string; due: string;
   business: string; email: string; phone: string; address: string; gstin: string; businessState: string;
@@ -12,6 +13,7 @@ type Doc = {
 };
 const STORAGE_KEY = "invoicemitra-draft";
 const NUMBER_KEY = "invoicemitra-number-sequences";
+const HISTORY_KEY = "invoicemitra-document-history";
 const prefixFor = (kind:Doc["kind"]) => kind === "Invoice" ? "INV" : "QUO";
 const readSequences = ():Record<string,number> => { try { return JSON.parse(localStorage.getItem(NUMBER_KEY) || '{"INV":1,"QUO":1}'); } catch { return {INV:1,QUO:1}; } };
 const formatNumber = (kind:Doc["kind"],sequence:number) => prefixFor(kind)+"-"+String(sequence).padStart(3,"0");
@@ -54,7 +56,9 @@ function amountInWords(value:number):string {
 export default function Home() {
   const [doc,setDoc] = useState<Doc>(fresh);
   const [ready,setReady] = useState(false);
-  useEffect(()=>{ try { const saved=localStorage.getItem(STORAGE_KEY); if(saved) { const parsed=JSON.parse(saved); setDoc({...fresh(),...parsed,items:Array.isArray(parsed.items)?parsed.items.map((x:Partial<Item>)=>({hsn:"",...x})):fresh().items}); } } catch {} setReady(true); },[]);
+  const [history,setHistory] = useState<SavedDocument[]>([]);
+  const [showHistory,setShowHistory] = useState(false);
+  useEffect(()=>{ try { const saved=localStorage.getItem(STORAGE_KEY); if(saved) { const parsed=JSON.parse(saved); setDoc({...fresh(),...parsed,items:Array.isArray(parsed.items)?parsed.items.map((x:Partial<Item>)=>({hsn:"",...x})):fresh().items}); } const savedHistory=localStorage.getItem(HISTORY_KEY); if(savedHistory){const parsedHistory=JSON.parse(savedHistory);if(Array.isArray(parsedHistory))setHistory(parsedHistory);} } catch {} setReady(true); },[]);
   useEffect(()=>{ if(ready) localStorage.setItem(STORAGE_KEY,JSON.stringify(doc)); },[doc,ready]);
   const subtotal = useMemo(()=>doc.items.reduce((s,x)=>s+Math.max(0,x.qty)*Math.max(0,x.rate),0),[doc.items]);
   const taxable = Math.max(0,subtotal-Math.max(0,doc.discount));
@@ -66,11 +70,13 @@ export default function Home() {
   const field = (label:string,key:keyof Doc,type="text",placeholder="") => <label className="field">{label}<input type={type} placeholder={placeholder} value={String(doc[key] ?? "")} onChange={e=>set(key,(type==="number"?Number(e.target.value):e.target.value) as Doc[typeof key])}/></label>;
   const stateField = (label:string,key:"businessState"|"customerState") => <label className="field">{label}<select value={doc[key]} onChange={e=>set(key,e.target.value)}><option value="">Select state / UT</option>{STATES.map(s=><option key={s} value={s}>{s}</option>)}</select></label>;
   const add = () => set("items",[...doc.items,{id:Date.now(),name:"",hsn:"",qty:1,rate:0}]);
-  const clear = () => { if(confirm("Start a new document? Current draft will be cleared.")){ const sequences=readSequences(); const prefix=prefixFor(doc.kind); const match=doc.number.match(/-(\\d+)$/); const current=match?Number(match[1]):(sequences[prefix]||1); const next=Math.max(sequences[prefix]||1,current)+1; localStorage.setItem(NUMBER_KEY,JSON.stringify({...sequences,[prefix]:next})); const blank=fresh(); blank.kind=doc.kind; blank.number=formatNumber(doc.kind,next); localStorage.setItem(STORAGE_KEY,JSON.stringify(blank)); setDoc(blank); } };
+  const clear = () => { if(confirm("Start a new document? Current document will be saved to History if it contains details.")){ const hasDetails=Boolean(doc.business||doc.email||doc.phone||doc.address||doc.gstin||doc.businessState||doc.customer||doc.customerPhone||doc.customerAddress||doc.customerState||doc.bankName||doc.accountName||doc.accountNumber||doc.ifsc||doc.upiId||doc.discount>0||doc.tax>0||doc.items.some(x=>x.name!== "Service / Product"||x.hsn||x.qty!==1||x.rate>0)); if(hasDetails){const entry:SavedDocument={id:doc.kind+"-"+doc.number,savedAt:new Date().toISOString(),doc};const nextHistory=[entry,...history.filter(x=>x.id!==entry.id)].slice(0,100);setHistory(nextHistory);localStorage.setItem(HISTORY_KEY,JSON.stringify(nextHistory));} const sequences=readSequences(); const prefix=prefixFor(doc.kind); const match=doc.number.match(/-(\\d+)$/); const current=match?Number(match[1]):(sequences[prefix]||1); const next=Math.max(sequences[prefix]||1,current)+1; localStorage.setItem(NUMBER_KEY,JSON.stringify({...sequences,[prefix]:next})); const blank=fresh(); blank.kind=doc.kind; blank.number=formatNumber(doc.kind,next); localStorage.setItem(STORAGE_KEY,JSON.stringify(blank)); setDoc(blank); } };
   const hasBankDetails = Boolean(doc.bankName||doc.accountName||doc.accountNumber||doc.ifsc||doc.upiId);
+  const openHistoryDocument = (entry:SavedDocument) => {setDoc(entry.doc);setShowHistory(false);};
   return <main className="wrap">
-    <header className="bar"><div className="logo"><span>₹</span><div><b>InvoiceMitra</b><small>Simple billing for your business</small></div></div><div className="actions"><button className="light" onClick={clear}>New document</button><button className="primary" onClick={()=>window.print()}>Print / Save PDF</button></div></header>
+    <header className="bar"><div className="logo"><span>₹</span><div><b>InvoiceMitra</b><small>Simple billing for your business</small></div></div><div className="actions"><button className="light" onClick={clear}>New document</button><button className="light" onClick={()=>setShowHistory(v=>!v)}>Document history ({history.length})</button><button className="primary" onClick={()=>window.print()}>Print / Save PDF</button></div></header>
     <section className="hero"><div><p className="eyebrow">INVOICE & QUOTATION MAKER</p><h1>Professional bills, made simple.</h1><p className="muted">Create a clean invoice or quotation in minutes. Your draft saves in this browser.</p></div><span className="saved">● Saved on this device</span></section>
+    {showHistory&&<section className="history-panel no-print"><div className="heading"><h2>Saved document history</h2><button className="link" onClick={()=>setShowHistory(false)}>Close</button></div>{history.length===0?<p className="history-empty">No saved documents yet. Your completed document will appear here when you start a new one.</p>:<div className="history-list">{history.map(entry=><div className="history-row" key={entry.id}><div><b>{entry.doc.kind} · {entry.doc.number}</b><span>{entry.doc.customer||"No customer name"} · {entry.doc.date}</span></div><button className="primary" onClick={()=>openHistoryDocument(entry)}>Open</button></div>)}</div>}<p className="note">History is stored only in this browser on this device. Clearing browser data may permanently remove it.</p></section>}
     <div className="layout"><section className="form no-print">
       <div className="heading"><h2>01 · Document details</h2><select value={doc.kind} onChange={e=>{const kind=e.target.value as Doc["kind"];const seq=readSequences()[prefixFor(kind)]||1;setDoc(old=>({...old,kind,number:formatNumber(kind,seq)}));}}><option>Invoice</option><option>Quotation</option></select></div>
       <div className="fields">{field("Document number","number")}{field("Date","date","date")}{field("Due date (optional)","due","date")}</div>
