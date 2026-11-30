@@ -11,6 +11,10 @@ type Doc = {
   tax: number; discount: number; items: Item[];
 };
 const STORAGE_KEY = "invoicemitra-draft";
+const NUMBER_KEY = "invoicemitra-number-sequences";
+const prefixFor = (kind:Doc["kind"]) => kind === "Invoice" ? "INV" : "QUO";
+const readSequences = ():Record<string,number> => { try { return JSON.parse(localStorage.getItem(NUMBER_KEY) || '{"INV":1,"QUO":1}'); } catch { return {INV:1,QUO:1}; } };
+const formatNumber = (kind:Doc["kind"],sequence:number) => prefixFor(kind)+"-"+String(sequence).padStart(3,"0");
 const STATES = ["Andaman and Nicobar Islands","Andhra Pradesh","Arunachal Pradesh","Assam","Bihar","Chandigarh","Chhattisgarh","Dadra and Nagar Haveli and Daman and Diu","Delhi","Goa","Gujarat","Haryana","Himachal Pradesh","Jammu and Kashmir","Jharkhand","Karnataka","Kerala","Ladakh","Lakshadweep","Madhya Pradesh","Maharashtra","Manipur","Meghalaya","Mizoram","Nagaland","Odisha","Puducherry","Punjab","Rajasthan","Sikkim","Tamil Nadu","Telangana","Tripura","Uttar Pradesh","Uttarakhand","West Bengal"];
 const fresh = (): Doc => ({
   kind: "Invoice", number: "INV-001", date: new Date().toISOString().slice(0,10), due: "",
@@ -62,13 +66,13 @@ export default function Home() {
   const field = (label:string,key:keyof Doc,type="text",placeholder="") => <label className="field">{label}<input type={type} placeholder={placeholder} value={String(doc[key] ?? "")} onChange={e=>set(key,(type==="number"?Number(e.target.value):e.target.value) as Doc[typeof key])}/></label>;
   const stateField = (label:string,key:"businessState"|"customerState") => <label className="field">{label}<select value={doc[key]} onChange={e=>set(key,e.target.value)}><option value="">Select state / UT</option>{STATES.map(s=><option key={s} value={s}>{s}</option>)}</select></label>;
   const add = () => set("items",[...doc.items,{id:Date.now(),name:"",hsn:"",qty:1,rate:0}]);
-  const clear = () => { if(confirm("Start a new document? Current draft will be cleared.")){localStorage.removeItem(STORAGE_KEY);setDoc(fresh());} };
+  const clear = () => { if(confirm("Start a new document? Current draft will be cleared.")){ const sequences=readSequences(); const prefix=prefixFor(doc.kind); const match=doc.number.match(/-(\\d+)$/); const current=match?Number(match[1]):(sequences[prefix]||1); const next=Math.max(sequences[prefix]||1,current)+1; localStorage.setItem(NUMBER_KEY,JSON.stringify({...sequences,[prefix]:next})); const blank=fresh(); blank.kind=doc.kind; blank.number=formatNumber(doc.kind,next); localStorage.setItem(STORAGE_KEY,JSON.stringify(blank)); setDoc(blank); } };
   const hasBankDetails = Boolean(doc.bankName||doc.accountName||doc.accountNumber||doc.ifsc||doc.upiId);
   return <main className="wrap">
     <header className="bar"><div className="logo"><span>₹</span><div><b>InvoiceMitra</b><small>Simple billing for your business</small></div></div><div className="actions"><button className="light" onClick={clear}>New document</button><button className="primary" onClick={()=>window.print()}>Print / Save PDF</button></div></header>
     <section className="hero"><div><p className="eyebrow">INVOICE & QUOTATION MAKER</p><h1>Professional bills, made simple.</h1><p className="muted">Create a clean invoice or quotation in minutes. Your draft saves in this browser.</p></div><span className="saved">● Saved on this device</span></section>
     <div className="layout"><section className="form no-print">
-      <div className="heading"><h2>01 · Document details</h2><select value={doc.kind} onChange={e=>set("kind",e.target.value as Doc["kind"])}><option>Invoice</option><option>Quotation</option></select></div>
+      <div className="heading"><h2>01 · Document details</h2><select value={doc.kind} onChange={e=>{const kind=e.target.value as Doc["kind"];const seq=readSequences()[prefixFor(kind)]||1;setDoc(old=>({...old,kind,number:formatNumber(kind,seq)}));}}><option>Invoice</option><option>Quotation</option></select></div>
       <div className="fields">{field("Document number","number")}{field("Date","date","date")}{field("Due date (optional)","due","date")}</div>
       <h2>02 · Your business</h2><div className="fields">{field("Business / your name","business","text","e.g. Shree Services")}{field("Business email","email","email","name@example.com")}{field("Phone","phone","tel","+91")}{field("Address","address")}{field("GSTIN (optional)","gstin")}{stateField("Business state / UT","businessState")}</div>
       <h2>03 · Bill to</h2><div className="fields">{field("Customer name","customer","text","Customer / company")}{field("Customer phone","customerPhone","tel")}{field("Customer address","customerAddress")}{stateField("Customer state / place of supply","customerState")}</div>
