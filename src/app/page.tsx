@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 type Item = { id: number; name: string; hsn: string; qty: number; rate: number };
 type SavedDocument = { id: string; savedAt: string; doc: Doc };
@@ -59,6 +59,7 @@ export default function Home() {
   const [ready,setReady] = useState(false);
   const [history,setHistory] = useState<SavedDocument[]>([]);
   const [showHistory,setShowHistory] = useState(false);
+  const backupInput = useRef<HTMLInputElement>(null);
   useEffect(()=>{ try { const saved=localStorage.getItem(STORAGE_KEY); if(saved) { const parsed=JSON.parse(saved); setDoc({...fresh(),...parsed,items:Array.isArray(parsed.items)?parsed.items.map((x:Partial<Item>)=>({hsn:"",...x})):fresh().items}); } const savedHistory=localStorage.getItem(HISTORY_KEY); if(savedHistory){const parsedHistory=JSON.parse(savedHistory);if(Array.isArray(parsedHistory))setHistory(parsedHistory);} } catch {} setReady(true); },[]);
   useEffect(()=>{ if(ready) localStorage.setItem(STORAGE_KEY,JSON.stringify(doc)); },[doc,ready]);
   const subtotal = useMemo(()=>doc.items.reduce((s,x)=>s+Math.max(0,x.qty)*Math.max(0,x.rate),0),[doc.items]);
@@ -75,10 +76,50 @@ export default function Home() {
   const hasBankDetails = Boolean(doc.bankName||doc.accountName||doc.accountNumber||doc.ifsc||doc.upiId);
   const openHistoryDocument = (entry:SavedDocument) => {setDoc(entry.doc);setShowHistory(false);};
   const deleteHistoryDocument = (entry:SavedDocument) => { if(confirm(`Delete ${entry.doc.kind} ${entry.doc.number} from history? This cannot be undone.`)){ const nextHistory=history.filter(x=>x.id!==entry.id); setHistory(nextHistory); localStorage.setItem(HISTORY_KEY,JSON.stringify(nextHistory)); } };
+  const exportBackup = () => {
+    const backup = { app: "InvoiceMitra", version: 1, exportedAt: new Date().toISOString(), history, sequences: readSequences() };
+    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "invoicemitra-backup-" + new Date().toISOString().slice(0,10) + ".json";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+  const restoreBackup = async (file?:File) => {
+    if (!file) return;
+    try {
+      const backup = JSON.parse(await file.text());
+      if (backup?.app !== "InvoiceMitra" || backup?.version !== 1 || !Array.isArray(backup?.history) || !backup.history.every((entry:unknown) => {
+        const x = entry as SavedDocument;
+        return x && typeof x.id === "string" && x.doc && (x.doc.kind === "Invoice" || x.doc.kind === "Quotation") && typeof x.doc.number === "string" && Array.isArray(x.doc.items);
+      })) throw new Error("Invalid backup");
+      if (!confirm("Restore this backup? Its documents will be added to your current History. Existing documents will be kept.")) return;
+      const combined = [...backup.history, ...history];
+      const unique = Array.from(new Map(combined.map((entry:SavedDocument) => [entry.id, entry])).values()).slice(0,100);
+      setHistory(unique);
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(unique));
+      const currentSequences = readSequences();
+      const backupSequences = backup.sequences && typeof backup.sequences === "object" ? backup.sequences : {};
+      const nextSequences = { ...currentSequences };
+      for (const prefix of ["INV","QUO"]) {
+        const numbers = unique.filter(x => prefixFor(x.doc.kind) === prefix).map(x => Number(x.doc.number.match(/-(\\d+)$/)?.[1] || 0));
+        nextSequences[prefix] = Math.max(currentSequences[prefix] || 1, Number(backupSequences[prefix]) || 1, ...numbers.map(n => n + 1));
+      }
+      localStorage.setItem(NUMBER_KEY, JSON.stringify(nextSequences));
+      alert("Backup restored. Your existing History was kept.");
+    } catch {
+      alert("This backup file is not valid or could not be read. Please select an InvoiceMitra JSON backup.");
+    } finally {
+      if (backupInput.current) backupInput.current.value = "";
+    }
+  };
   return <main className="wrap">
     <header className="bar"><div className="logo"><span>₹</span><div><b>InvoiceMitra</b><small>Simple billing for your business</small></div></div><div className="actions"><button className="light" onClick={clear}>New document</button><button className="light" onClick={()=>setShowHistory(v=>!v)}>Document history ({history.length})</button><button className="primary" onClick={()=>window.print()}>Print / Save PDF</button></div></header>
     <section className="hero"><div><p className="eyebrow">INVOICE & QUOTATION MAKER</p><h1>Professional bills, made simple.</h1><p className="muted">Create a clean invoice or quotation in minutes. Your draft saves in this browser.</p></div><span className="saved">● Saved on this device</span></section>
-    {showHistory&&<section className="history-panel no-print"><div className="heading"><h2>Saved document history</h2><button className="link" onClick={()=>setShowHistory(false)}>Close</button></div>{history.length===0?<p className="history-empty">No saved documents yet. Your completed document will appear here when you start a new one.</p>:<div className="history-list">{history.map(entry=><div className="history-row" key={entry.id}><div><b>{entry.doc.kind} · {entry.doc.number}</b><span>{entry.doc.customer||"No customer name"} · {entry.doc.date} · Total: {money(savedDocumentTotal(entry.doc))}</span></div><div className="history-actions"><button className="primary" onClick={()=>openHistoryDocument(entry)}>Open</button><button className="history-delete" onClick={()=>deleteHistoryDocument(entry)} aria-label={`Delete ${entry.doc.number} from history`}>Delete</button></div></div>)}</div>}<p className="note">History is stored only in this browser on this device. Clearing browser data may permanently remove it.</p></section>}
+    {showHistory&&<section className="history-panel no-print"><div className="heading history-heading"><h2>Saved document history</h2><div className="history-tools"><button className="light" onClick={exportBackup} disabled={history.length===0}>Export backup</button><button className="light" onClick={()=>backupInput.current?.click()}>Restore backup</button><input ref={backupInput} className="backup-file" type="file" accept="application/json,.json" onChange={e=>restoreBackup(e.target.files?.[0])}/><button className="link" onClick={()=>setShowHistory(false)}>Close</button></div></div>{history.length===0?<p className="history-empty">No saved documents yet. Your completed document will appear here when you start a new one.</p>:<div className="history-list">{history.map(entry=><div className="history-row" key={entry.id}><div><b>{entry.doc.kind} · {entry.doc.number}</b><span>{entry.doc.customer||"No customer name"} · {entry.doc.date} · Total: {money(savedDocumentTotal(entry.doc))}</span></div><div className="history-actions"><button className="primary" onClick={()=>openHistoryDocument(entry)}>Open</button><button className="history-delete" onClick={()=>deleteHistoryDocument(entry)} aria-label={`Delete ${entry.doc.number} from history`}>Delete</button></div></div>)}</div>}<p className="note">History is stored only in this browser on this device. Clearing browser data may permanently remove it.</p></section>}
     <div className="layout"><section className="form no-print">
       <div className="heading"><h2>01 · Document details</h2><select value={doc.kind} onChange={e=>{const kind=e.target.value as Doc["kind"];const seq=readSequences()[prefixFor(kind)]||1;setDoc(old=>({...old,kind,number:formatNumber(kind,seq)}));}}><option>Invoice</option><option>Quotation</option></select></div>
       <div className="fields">{field("Document number","number")}{field("Date","date","date")}{field("Due date (optional)","due","date")}</div>
