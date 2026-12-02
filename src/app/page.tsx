@@ -105,7 +105,7 @@ export default function Home() {
       const backupSequences = backup.sequences && typeof backup.sequences === "object" ? backup.sequences : {};
       const nextSequences = { ...currentSequences };
       for (const prefix of ["INV","QUO"]) {
-        const numbers = unique.filter(x => prefixFor(x.doc.kind) === prefix).map(x => Number(x.doc.number.match(/-(\\d+)$/)?.[1] || 0));
+        const numbers = unique.filter(x => prefixFor(x.doc.kind) === prefix).map(x => Number(x.doc.number.match(/-(\d+)$/)?.[1] || 0));
         nextSequences[prefix] = Math.max(currentSequences[prefix] || 1, Number(backupSequences[prefix]) || 1, ...numbers.map(n => n + 1));
       }
       localStorage.setItem(NUMBER_KEY, JSON.stringify(nextSequences));
